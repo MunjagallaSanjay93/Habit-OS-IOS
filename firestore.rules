@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  match /accounts/{uid}/workspaces/{key} {
+   function owner() {
+    return request.auth != null && request.auth.uid == uid
+     && request.auth.token.firebase.sign_in_provider in ['google.com','apple.com']
+     && request.auth.token.email_verified == true;
+   }
+   function valid() {
+    let d = request.resource.data;
+    return d.keys().hasOnly(['data','revision','day','keys','updated'])
+      && d.data is bytes && d.data.size() <= 900000
+      && d.revision is int && d.revision > 0
+      && d.day is string && d.day.size() == 10
+      && d.keys is list && d.keys.size() <= 7
+      && d.updated == request.time;
+   }
+   allow get, delete: if owner();
+   allow list: if owner() && request.query.limit <= 50;
+   allow create: if owner() && valid() && (key == 'current' && request.resource.data.revision == 1 || key.matches('snapshot [0-9TZ:.-]+'));
+   allow update: if owner() && valid() && key == 'current' && request.resource.data.revision == resource.data.revision + 1;
+  }
+ }
+}

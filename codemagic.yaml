@@ -1,0 +1,58 @@
+workflows:
+  ios-check:
+    name: HabitOS unsigned iOS build check
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      node: 24
+    scripts:
+      - &prepare
+        name: Validate and synchronize HabitOS
+        script: |
+          set -eu
+          npm ci
+          npm run lint
+          npm test
+          node scripts/native.mjs ios
+          npm run build
+          npx cap sync ios
+          plutil -lint ios/App/App/Info.plist
+          plutil -lint ios/App/App/GoogleService-Info.plist
+          plutil -lint ios/App/App/App.entitlements
+          plutil -lint ios/App/App/PrivacyInfo.xcprivacy
+      - name: Compile for iPhone without distribution credentials
+        script: |
+          set -eo pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+  ios-testflight:
+    name: HabitOS TestFlight upload
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: HabitOS-Apple
+    environment:
+      xcode: latest
+      node: 24
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.habitos.e795f
+    scripts:
+      - *prepare
+      - name: Set unique build number and apply signing
+        script: |
+          set -eu
+          BUILD_ID=$((PROJECT_BUILD_NUMBER + 1))
+          sed -i '' -E "s/CURRENT_PROJECT_VERSION = [0-9]+;/CURRENT_PROJECT_VERSION = $BUILD_ID;/g" ios/App/App.xcodeproj/project.pbxproj
+          xcode-project use-profiles
+      - name: Archive and export
+        script: |
+          xcode-project build-ipa --project ios/App/App.xcodeproj --scheme App
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
